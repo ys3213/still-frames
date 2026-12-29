@@ -4,8 +4,10 @@ function excerpt(star, length) {
 }
 
 // 主星位置固定。新星從隨機候選中取離鄰居最遠的位置，重訪時保留座標。
-const positions = [[.45,.39],[.13,.28],[.72,.2],[.77,.72],[.26,.64],[.9,.44],
-  [.56,.8],[.35,.12],[.62,.51],[.095,.81],[.42,.88],[.235,.43]]
+const positions = {
+  seed0:[.46,.39], seed3:[.75,.68], seed4:[.21,.73], seed7:[.16,.22], seed8:[.81,.18]
+}
+const hints = {seed0:'世界很大', seed3:'重看還是會心動', seed4:'跑了五圈還沒聊完'}
 function newPosition(points) {
   let best, max = -1
   for (let i=0; i<120; i++) {
@@ -96,7 +98,7 @@ async function initStars() {
   const form = $('#compose form')
   let stars = await STAR_STORE.list()
   const coords = []
-  for (const [i,star] of stars.entries()) coords.push(positions[i] || star.position || newPosition(coords))
+  for (const star of stars) coords.push(positions[star.id] || star.position || newPosition(coords))
   let w, h, points, active = -1, linking = false, chosen = []
   let sounding = -1
   let meteor = null, nextMeteor = 0, running = false, animation, last = 0, noticeTimer
@@ -123,7 +125,8 @@ async function initStars() {
       // 窄螢幕避開其他星星的觸控範圍。
       function free(a,b) {
         return a>=23 && a<w-23 && b>=23 && b<h-23 &&
-          points.every(p=>Math.hypot(p.x-a,p.y-b)>49)
+          points.every((p,j)=>Math.hypot(p.x-a,p.y-b)>54 &&
+            (!hints[stars[j].id] || Math.abs(a-p.x)>91 || Math.abs(b-p.y-34)>33))
       }
       if (!free(x,y)) {
         let nearest = Infinity
@@ -142,9 +145,9 @@ async function initStars() {
   function createStar(star,i) {
     const button = document.createElement('button')
     button.setAttribute('aria-label', '讀取 ' + star.author + ' 的故事')
-    if (i<4) {
+    if (hints[star.id]) {
       const hint = document.createElement('span')
-      hint.textContent = ['世界很大','在陽台吹風','終於不再悶音了','重看還是會心動'][i]
+      hint.textContent = hints[star.id]
       button.append(hint)
     }
     button.onpointerenter = e => {
@@ -164,7 +167,7 @@ async function initStars() {
   function draw(time) {
     ctx.clearRect(0,0,w,h)
     const t = reduce.matches ? 0 : time/1000
-    ctx.globalAlpha = .09 + .25*(1-Math.exp(-(stars.length-12)/20))
+    ctx.globalAlpha = .09 + .25*(1-Math.exp(-(stars.length-seeds.length)/20))
     glow(ctx,w*.43,h*.53,w*.55,'#d7bc8c')
     ctx.globalAlpha = 1
     const hover = mouse.x>=0 && !reduce.matches
@@ -346,7 +349,7 @@ async function initStars() {
     coords.push(star.position)
     compose.close()
     form.reset()
-    createStar(star,index)
+    createStar(stars[index],index)
     layout()
     shoot(index,true)
     notice(saved ? '已留在這個瀏覽器的夜空裡。' : '這顆星會保留到關閉頁面。')
@@ -359,7 +362,13 @@ async function initStars() {
     mouse.y = e.clientY-rect.top
   }
   sky.onpointerleave = () => { mouse.x = -999 }
-  new ResizeObserver(() => { if (sky.clientWidth !== w) layout() }).observe(sky)
+  // 等瀏覽器送完本輪縮放通知再寫入高度，避免觸發觀察器的循環警告。
+  let resizeFrame
+  new ResizeObserver(() => {
+    if (sky.clientWidth === w) return
+    cancelAnimationFrame(resizeFrame)
+    resizeFrame=requestAnimationFrame(layout)
+  }).observe(sky)
   new IntersectionObserver(([entry]) => { running=entry.isIntersecting; refresh() }).observe(sky)
   reduce.addEventListener('change',refresh)
 }
