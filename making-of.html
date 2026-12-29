@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101012">
+  <title>傳功閣製作教學筆記｜Still Frames · ys</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,500&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=Noto+Serif+TC:wght@500;700;900&amp;display=swap">
+  <script defer src="./data/scenes.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body class="paper" id="top">
+<header></header>
+<main>
+<section id="notes" class="inner">
+  <i>Making of　/　ys</i>
+  <h1>傳功閣製作教學筆記</h1>
+  <p class="notes-intro">把喜歡的動漫名場面做成能親手參與的互動體驗，結合小遊戲、紀錄分享與星空留言板，並保留日後持續收錄不同作品的彈性——這篇筆記整理了整個網站的架構設計與實作方法。</p>
+  <div class="contact"><img src="./images/shot-05.jpg" alt="旭與月島雙人攔網"><img src="./images/shot-11.jpg" alt="逆光中收攏的手指"><img src="./images/shot-12.jpg" alt="月島低頭握拳"></div>
+
+  <article><h2><small>01</small>可持續擴充的作品架構</h2><div>
+    <p>《Still Frames》是我用來收藏喜愛片段的動漫名場面互動紀錄站。除了《排球少年!!》的其他場次，我也打算收錄不同作品。遇到一段喜歡的對話，可能兩張近景就很夠了，球賽卻得來回切換好幾個視角。為了保留這種彈性，我把每篇需要幾章、每章用幾張圖，都交給場次資料決定。</p>
+    <p>網站由三個靜態頁面組成。<code>index.html</code> 負責單篇閱讀，<code>archive.html</code> 整理所有篇目，<code>making-of.html</code> 則是這份筆記。三頁共用原生 JavaScript 和樣式表，站內連結與圖片都採相對路徑，整個資料夾放到 GitHub Pages 的子目錄也能直接運作。</p>
+    <table>
+      <caption>在 <code>data/scenes.js</code> 新增一篇作品</caption>
+      <thead><tr><th scope="col">欄位</th><th scope="col">設定方式</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>id</code>、<code>cover</code>、<code>image</code></th><td>為新篇取一個不重複的代號，指定封面和分鏡圖的相對路徑。收藏庫會依代號產生連結。</td></tr>
+        <tr><th scope="row"><code>palette</code></th><td>設定紙色、強調色、暮色與夜色。開啟篇章時，程式會把這四種顏色寫入 CSS 變數。</td></tr>
+        <tr><th scope="row"><code>chapters</code></th><td>依閱讀順序放入章名與分鏡。每格包含圖號、替代文字、內文和轉場方式。</td></tr>
+        <tr><th scope="row"><code>trainingAfter</code><br><code>gameAfter</code><br><code>ink</code></th><td>前兩項指定排球遊戲接在哪一章後面，最後一項列出刮幕用圖。用不到的互動可以省略。</td></tr>
+      </tbody>
+    </table>
+    <p>這樣一來，沿用現有版型只要備好圖片，在清單裡加一筆場次設定，就能從收藏庫進入配色和分鏡都不同的新篇。</p>
+    <a href="./archive.html">片刻收藏庫 ↗</a>
+  </div></article>
+
+  <article><h2><small>02</small>視覺節奏、排版美學與即時漫畫網點處理</h2><div>
+    <p>我喜歡日系運動雜誌裡跨頁大圖配上窄欄文字的排法。球場裡有烏野的橘色球衣，對面又是一整片白鳥澤的紫色看台，版面再多放一種搶眼的顏色就顯得擁擠了。於是比賽沿用原畫的色彩，分鏡解說和刮幕則取材自動畫設定集，以暖紙白和寬頁邊留出細看線條的空間。</p>
+    <div class="papers"><span>暖紙白<br><code>#F4F1EA</code></span><span>暮色亞麻<br><code>#E0C7AE</code></span><span>深夜靛藍<br><code>#0D1322</code></span></div>
+    <p>從賽場走到留言板，中間隔著一段可以慢慢讀的語錄。紙色在這裡逐漸轉暖，再沉入低飽和的靛藍。夜空裡只有星點附近帶一點亮色，細小的星芒也就看得清楚。</p>
+    <h3>用捲動距離控制鏡頭</h3>
+    <p>桌機版用 GSAP 3 與 ScrollTrigger 固定每章的舞台。<code>pin</code> 讓畫面停在視窗裡，<code>scrub</code> 讓捲動位置對應到動畫時間軸。白布托球時，斜切的下一格會和上一格短暫並排，方便比較球與網帶的距離。到了觸球那一格就直接切換，讓動作乾脆地停在手掌上。手機改成單欄分格，往回滑就能對照前後兩張圖。</p>
+    <h3>讓網點跟著明暗改變大小</h3>
+    <p><code>ink.js</code> 把 1920 × 1080 的無字幕原畫畫進 1600 × 900 的 Canvas。先把像素換算成灰階並拉開明暗差距，再用 Sobel 算出水平和垂直方向的亮度變化。變化最劇烈的地方會留下墨線，像球網和眼鏡框這種細節就能保留下來。</p>
+    <p>網點的關鍵在於比較亮度。將兩組斜向的週期波交疊成網屏，逐點比對灰階值，暗部吃墨多，亮部就露出紙白。這層 Halftone 只在換圖時重算，拖曳時移動的是黑白圖層的裁切邊界，手機也不必每一幀都重新讀取像素。</p>
+    <a href="./index.html#ink">試看三張原畫的網點效果 ↗</a>
+  </div></article>
+
+  <article><h2><small>03</small>互動體驗設計：用三種機制重現比賽張力</h2><div>
+    <p>看轉播時，視線很自然會追著球走。排球有趣的地方卻常在球還沒來的時候，前排決定封哪一邊，後排就跟著挪動幾步。這段配合適合慢慢想，真正出手的時候又得快得來不及想。我把三款遊戲的操作時間安排得愈來愈短。</p>
+    <h3>烏野聯防戰術板</h3>
+    <p>排站位沒有倒數。拖動旭和月島時，可以先看他們之間空了幾格，再想西谷站在哪裡最有機會接到球。這就是系統性攔網的用意，前排即使沒碰到球，也能替後排縮小防守範圍。</p>
+    <p>程式把球場換算成 600 × 480 的座標，從起跳點、網前通道到落點，逐段計算位移向量，再疊上拋物線弧度。判定和畫線共用同一組格位，失守時沿著紅線往回看，就能分辨該調整攔網還是補後排。</p>
+    <h3>西谷夕全面防守</h3>
+    <p>接球得同時留意落點和旋轉方向。光圈先標出初始球路，左旋球到了後半段才逐漸偏移。六次重扣之間的反應時間愈來愈短，連救四球就能把白布的冷靜值壓到零。用連救當條件，是因為最讓二傳手焦躁的，正是好不容易組織起來的進攻又被救了回去。</p>
+    <h3>0.3 秒讀秒攔網</h3>
+    <p>網前的視角回到動畫原畫。圖片解碼完成後才開始連播，雙人起跳的畫面出現時，以 <code>performance.now()</code> 記下時間。兩圈在第 300 毫秒重合，按下的時間減去這個目標，正負值就分別代表晚了或早了幾毫秒。</p>
+    <p>選對球路且誤差在 90 毫秒內，畫面會閃過高對比的黑白衝擊幀。接著留出 0.8 秒無聲停格，等鏡頭切到球網正上方，封網的重擊聲才落下來。</p>
+    <a href="./index.html#tactics">從戰術板開始試玩 ↗</a>
+  </div></article>
+
+  <article><h2><small>04</small>夜空聲音設計與互動星空留言板</h2><div>
+    <p>夜空裡的星星可以任意連線，下一個音會從哪裡接進來，寫曲子時沒辦法預先安排。我把右手旋律和星音都寫在 C 大調五聲音階裡，只用 C、D、E、G、A，音域從 C4 到 A5。左手在低音區依序彈出 Cadd9、Am7、G6sus2 和 C6/9，把和弦裡的音拉開，留出空間給旋律。整首曲子有 16 小節，每分鐘 70 拍。</p>
+    <p>按下播放後，Tone.js 會載入 Salamander Grand Piano 的 13 個平台鋼琴錄音取樣。相鄰的琴鍵由最接近的取樣調整播放速度，再用 <code>Tone.Reverb</code> 加入空間殘響。主旋律和星音共用一個壓縮器，避免同時響起時音量突然變大。取樣還沒到齊或離線時，則由瀏覽器合成柔和的鍵盤音色。</p>
+    <p>我把平常喜歡聽的三首歌放在「今天要聽」。考量公開播放的授權，歌單連到 Spotify 和 YouTube，點選平台時，站內的鋼琴聲就會淡出。</p>
+    <h3>一則故事的聲音與位置</h3>
+    <p>每顆星有三到四個音，暖金星往高處走，淡紫星緩緩落下。點開故事，背景鋼琴會自動降低約 6 分貝，等星音收尾再慢慢回到原來的音量。這種做法叫作配樂閃避（Ducking），好處是能聽清楚剛選的樂句，原本的旋律也能繼續往下走。播放星座時，低音依序落在 C、A、G、C，星星照著連線順序亮起，一顆接著一顆把曲子彈完。</p>
+    <p>星星的位置用畫布寬高的比例記錄。新增時先試算 120 個位置，選離鄰星最遠的那個。螢幕變窄時，再依實際像素間距把太靠近的星移到附近空位。明信片則另外開一張 2400 × 1600 的 Canvas 重畫星座和摘句，在手機上也能存下完整尺寸的 PNG。</p>
+    <p>留言和共鳴存在目前瀏覽器的 <code>localStorage</code>。點開自己留下的星星，就能更換分類或刪除留言。換個分類，星色和樂句也會跟著變。這些讀寫操作都集中在 <code>STAR_STORE</code>，日後接上遠端資料庫時，星空的繪製方式可以沿用。</p>
+    <a href="./index.html#night">聽聽星座的旋律 ↗</a>
+    <p class="credit">鋼琴取樣由 Alexander Holm 錄製，取自 <a href="https://github.com/Tonejs/audio/blob/master/salamander/README" target="_blank" rel="noopener">Salamander Grand Piano</a>，採 <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a> 授權。</p>
+  </div></article>
+
+  <article><h2><small>05</small>工具協作與創作初衷</h2><div>
+    <p>在這個網站的製作過程中，AI 工具協助處理了大量的程式撰寫、Canvas 影像運算與跨裝置測試，讓許多原本門檻較高的互動想法得以順利落地；而從主題發想、視覺配色、遊戲玩法到文字語氣的取捨，則始終圍繞著我想傳達的感受反覆調整。</p>
+    <p>對我來說，這個網站不只是一份作品，更是一個能長久留下來的空間——把喜歡的動漫名場面記錄下來與大家分享，也提醒自己偶爾回來複習當下的感動；透過小遊戲增添觀賞以外的樂趣，並在最後留下一片星空，讓偶然停留的人寫下開心的瞬間，或看看別人的小確幸，為平凡的夜晚帶來一點明亮的小幸福。</p>
+    <i class="signature">ys</i>
+  </div></article>
+</section>
+</main>
+<footer></footer>
+</body>
+</html>

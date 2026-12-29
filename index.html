@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101012">
+  <title>《月輪》—— 平凡人攔下王牌的那一球｜Still Frames · ys</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,500&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=Noto+Serif+TC:wght@500;700;900&amp;display=swap">
+  <script defer src="./data/scenes.js"></script>
+  <!-- 第一個音訊手勢才載入 Tone，避免建立閒置的音訊環境。 -->
+  <template id="tone-source"><script src="https://cdn.jsdelivr.net/npm/tone@14.8.49/build/Tone.js"></script></template>
+  <script defer src="./audio.js"></script>
+  <script defer src="./training.js"></script>
+  <script defer src="./minigame.js"></script>
+  <script defer src="./ink.js"></script>
+  <script defer src="./star-store.js"></script>
+  <script defer src="./starboard.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body class="home" id="top">
+<header></header>
+<main>
+<section id="hero">
+  <div class="lens"><img src="./images/cover.jpg" fetchpriority="high" alt="月島背對鏡頭低頭緊握拳頭"></div>
+  <div class="hero-copy"></div>
+  <div class="hero-base">
+    <a class="begin" href="#story"><span>↓</span>開始閱讀</a>
+    <nav class="reel" aria-label="章節快選"></nav>
+  </div>
+</section>
+<div id="story">
+  <div id="training">
+    <section id="tactics" class="drill">
+      <div class="drill-copy">
+        <small>01　／　戰術佈陣</small>
+        <h2>烏野聯防戰術板</h2>
+        <div class="rounds" aria-label="關卡進度"></div>
+        <h3 id="task"></h3><p id="scout"></p>
+        <p class="how">拖曳背號，或先點一位球員，再點同一排的空格。拖到隊友的位置可以互換。</p>
+        <div class="commands"><button id="serve">發球模擬</button>
+          <button id="reset-board">重設站位</button>
+          <button id="hint" aria-expanded="false" aria-controls="solution">查看戰術思路</button>
+        </div>
+        <p id="solution" hidden></p>
+        <p id="review" role="status"></p>
+      </div>
+      <div id="board" class="floor" role="group" aria-label="烏野佈陣區"></div>
+    </section>
+    <section id="defense" class="drill">
+      <div class="drill-copy">
+        <small>02　／　接球練習</small>
+        <h2>西谷夕的全面防守</h2>
+        <div class="stats"><label for="calm">白鳥澤二傳・白布冷靜值</label><output id="streak">連救 0 球</output></div>
+        <progress id="calm" value="4" max="4"></progress>
+        <p>六球內連救四球，讓白布開始著急。遇到強烈左旋，球會在最後一刻往箭頭方向多偏一區。</p>
+        <p class="how">點選或橫滑防區，也可以按 ← → 移動，或用 A、S、D 直接選區。</p>
+        <div class="commands"><button id="receive">開始接球</button><a href="#game" id="next-game" hidden>換月島上網前 ↓</a></div>
+        <p id="receive-result" role="status"></p>
+      </div>
+      <div class="floor" id="zones" role="group" aria-label="西谷的三個防區"></div>
+    </section>
+  </div>
+  <section id="game" class="feature">
+    <small>03　／　網前決勝</small>
+    <div class="game-top"><h2>0.3 秒讀秒攔網</h2><output id="best"></output></div>
+    <div class="court" tabindex="0" aria-label="攔網球場">
+      <div class="frames"></div>
+      <div class="target" hidden></div>
+      <div class="panel" aria-live="polite"></div>
+    </div>
+    <div class="game-bottom"><p>點選球路或按 1、2，雙環重合時按空白鍵或點一下畫面。</p><button id="retry">一鍵重來 ↻</button></div>
+  </section>
+</div>
+<section id="ink" class="feature">
+  <div class="ink-top">
+    <div><i>Anime to Manga</i><h2>從彩幀到漫畫網點</h2></div>
+    <div class="tabs" role="group" aria-label="選擇畫面"></div>
+  </div>
+  <div class="wipe">
+    <img alt="動畫彩幀"><canvas aria-hidden="true"></canvas>
+    <span aria-hidden="true">↔</span>
+    <input type="range" min="0" max="100" value="50" aria-label="黑白漫畫涵蓋範圍">
+  </div>
+  <p class="ink-labels"><span>黑白網點</span>左右拖曳<span>動畫彩幀</span></p>
+</section>
+<section id="dusk">
+  <div class="prose">
+    <p>長大以後，我們常常忙著追趕生活，忙著成為別人期待的樣子，久了連自己真正喜歡什麼都快想不起來。</p>
+    <p>可總有那麼一瞬間——也許是一場反覆重刷的比賽、一段沒有目的地的獨旅、或者某件微不足道卻讓你甘願花時間的小事——會悄悄提醒你，原來對世界有所期待，是這麼幸福的事。</p>
+  </div>
+  <div class="quotes">
+    <blockquote aria-live="polite"></blockquote>
+    <div class="paging"><button aria-label="上一句">←</button><output></output><button aria-label="下一句">→</button></div>
+  </div>
+</section>
+<section id="night">
+  <i>A Sky Full of Small Joys</i>
+  <h2>把微小的喜歡，留在今晚的夜空裡</h2>
+  <p>如果每件讓人心動的小事都是一顆星星，也許單獨一顆很微弱，但只要有夠多人的喜歡聚在一起，就能照亮一整片黑夜。寫下一件最近讓你覺得『活著真好』的小事吧；如果此刻的你暫時提不起勁、還沒找到方向，也沒關係，就先在這裡抬頭看看別人的光。</p>
+  <button id="music" aria-pressed="false">♫　開啟夜空配樂</button>
+  <div class="tools">
+    <button id="add">寫下我的故事</button><button id="random">隨機讀一則</button><button id="connect" aria-pressed="false">連出專屬星座</button>
+  </div>
+  <div id="selection" hidden><span role="status"></span><button id="melody" disabled>播放這組星座的旋律</button><button id="download" disabled>下載星空明信片 ↓</button></div>
+  <div id="sky"><canvas aria-hidden="true"></canvas><div id="lights"></div></div>
+  <article id="letter" hidden aria-live="polite">
+    <button class="close" aria-label="收起故事">×</button>
+    <h3></h3><p></p><button id="resonate"></button>
+    <div id="own-star" hidden>
+      <label>更換分類 <select id="star-kind" aria-label="更換分類與顏色"></select></label>
+      <button id="remove-star">刪除</button>
+    </div>
+  </article>
+  <details id="playlist">
+    <summary>今天要聽</summary>
+    <div>
+      <h3>今天要聽</h3>
+      <p>另開音樂平台時，夜空配樂會淡出。</p>
+      <div class="song">
+        <strong>A Sky Full of Stars</strong><span>Coldplay</span>
+        <a href="https://open.spotify.com/search/Coldplay%20A%20Sky%20Full%20of%20Stars" target="_blank" rel="noopener" aria-label="在 Spotify 聽 A Sky Full of Stars">Spotify</a>
+        <a href="https://www.youtube.com/results?search_query=Coldplay%20A%20Sky%20Full%20of%20Stars" target="_blank" rel="noopener" aria-label="在 YouTube 聽 A Sky Full of Stars">YouTube</a>
+      </div>
+      <div class="song">
+        <strong>Vanilla Twilight</strong><span>Owl City</span>
+        <a href="https://open.spotify.com/search/Owl%20City%20Vanilla%20Twilight" target="_blank" rel="noopener" aria-label="在 Spotify 聽 Vanilla Twilight">Spotify</a>
+        <a href="https://www.youtube.com/results?search_query=Owl%20City%20Vanilla%20Twilight" target="_blank" rel="noopener" aria-label="在 YouTube 聽 Vanilla Twilight">YouTube</a>
+      </div>
+      <div class="song">
+        <strong>Lost Stars</strong><span>Maroon 5</span>
+        <a href="https://open.spotify.com/search/Maroon%205%20Lost%20Stars" target="_blank" rel="noopener" aria-label="在 Spotify 聽 Lost Stars">Spotify</a>
+        <a href="https://www.youtube.com/results?search_query=Maroon%205%20Lost%20Stars" target="_blank" rel="noopener" aria-label="在 YouTube 聽 Lost Stars">YouTube</a>
+      </div>
+    </div>
+  </details>
+  <dialog id="compose" aria-labelledby="write">
+    <button class="close" aria-label="關閉">×</button>
+    <form>
+      <h3 id="write">寫下我的故事</h3>
+      <label>最近讓你覺得活著真好的小事<textarea name="message" rows="4" required maxlength="300"></textarea></label>
+      <label>署名<input name="author" maxlength="16" placeholder="匿名"></label>
+      <fieldset><legend>選擇星色</legend></fieldset>
+      <button type="submit">送往夜空 ↗</button>
+    </form>
+  </dialog>
+  <div id="notice" role="status"></div>
+</section>
+</main>
+<footer></footer>
+</body>
+</html>
