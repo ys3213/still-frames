@@ -1,9 +1,9 @@
-// 全站只在第一次開啟聲音時建立 AudioContext。遊戲音效直入母帶，不經夜空的長殘響。
+// 配樂由瀏覽器串流，星音與遊戲各走獨立的音量控制。首次手勢才啟動音訊。
 const sound = (() => {
-  let ctx, master, room, pulse, sky, keysIn, starsIn, samples, mixer, preparation
-  let enabled=false, playing=false, clock=null, sequence=null, request=0, pendingStar=null
+  let ctx, master, room, pulse, sky, starsIn, samples, effects, preparation
+  let media, lowpass, musicGain, directFade, pauseTimer, fadeStarted=0
+  let enabled=false, playing=false, sequence=null, playbackId=0
   let lastPage=-1, lastHover=-1, lastStroke=-1, lastStar=-2
-  const bpm=80, step=60/bpm/4  // 一個十六分音符
   const hz=n=>440*2**((n-69)/12)
   const active=()=>enabled && ctx?.state==='running'
   function bus(output,level=1) {
@@ -12,216 +12,181 @@ const sound = (() => {
     node.connect(output)
     return node
   }
-  function ramp(node,level,duration) {
-    const now=ctx.currentTime, gain=node.gain
-    gain.cancelScheduledValues(now)
-    gain.setValueAtTime(gain.value,now)
-    gain.linearRampToValueAtTime(level,now+duration)
+  function automate(param,level,duration,exponential=false) {
+    const now=ctx.currentTime
+    if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(now)
+    else {
+      const current=param.value
+      param.cancelScheduledValues(now)
+      param.setValueAtTime(current,now)
+    }
+    if (exponential) param.exponentialRampToValueAtTime(level,now+duration)
+    else param.linearRampToValueAtTime(level,now+duration)
   }
+  const ramp=(node,level,duration)=>automate(node.gain,level,duration)
+
   function build() {
     const Audio=window.AudioContext || window.webkitAudioContext
-    ctx=new Audio()
-    const safety=ctx.createDynamicsCompressor()
-    safety.threshold.value=-16
-    safety.ratio.value=4
-    safety.connect(ctx.destination)
-    master=bus(safety,.78)
+    ctx=window.Tone?.getContext().rawContext || new Audio()
+    const limit=ctx.createDynamicsCompressor()
+    limit.threshold.value=-2
+    limit.knee.value=0
+    limit.ratio.value=20
+    limit.attack.value=.003
+    limit.release.value=.18
+    limit.connect(ctx.destination)
+    master=bus(limit,.78)
     room=bus(master)
     sky=bus(master)
-    keysIn=bus(sky)
     starsIn=bus(sky)
+    // file: 下來源可能被瀏覽器視為不同源，直接播放可避免整條媒體軌靜音。
+    if (media.src.startsWith('file:')) return
+    try {
+      const filter=ctx.createBiquadFilter()
+      filter.type='lowpass'
+      filter.frequency.value=20000
+      filter.Q.value=-3
+      const level=bus(limit,0)
+      filter.connect(level)
+      ctx.createMediaElementSource(media).connect(filter)
+      lowpass=filter
+      musicGain=level
+    } catch {
+      // 不支援媒體來源節點時，保留原生播放器與音量漸變。
+    }
+  }
+  function volume(target,seconds) {
+    if (musicGain) return ramp(musicGain,target,seconds)
+    clearInterval(directFade)
+    const from=media.volume, start=performance.now()
+    directFade=setInterval(()=>{
+      const progress=Math.min(1,(performance.now()-start)/(seconds*1000))
+      try { media.volume=from+(target-from)*progress } catch { clearInterval(directFade) }
+      if (progress===1) clearInterval(directFade)
+    },25)
+  }
+  function focus(on) {
+    if (lowpass) automate(lowpass.frequency,on ? 950 : 20000,.9,true)
+    if (playing) volume(on ? .35 : .42,.9)
+  }
+  function startMusic() {
+    // iOS 要求 resume 和 play 都直接由點擊觸發，不等待 CDN 或取樣。
+    enable()
+    const id=++playbackId
+    clearTimeout(pauseTimer)
+    clearInterval(directFade)
+    playing=true
+    buttons()
+    if (!musicGain && media.paused) {
+      try { media.volume=0 } catch { /* 部分 iOS 版本由系統控制音量 */ }
+    }
+    function started() {
+      if (id!==playbackId) return
+      if (lowpass) automate(lowpass.frequency,sequence ? 950 : 20000,.9,true)
+      volume(sequence ? .35 : .42,1.2)
+    }
+    function failed() {
+      if (id!==playbackId) return
+      playing=false
+      buttons()
+      $('#music').textContent='♫　重新播放夜空配樂'
+    }
+    try { Promise.resolve(media.play()).then(started,failed) } catch { failed() }
+  }
+  function pauseMusic() {
+    if (!playing) return
+    playing=false
+    const id=++playbackId
+    fadeStarted=performance.now()
+    volume(0,.8)
+    pauseTimer=setTimeout(()=>{
+      if (id!==playbackId) return
+      clearInterval(directFade)
+      media.pause()
+    },800)
+    buttons()
   }
 
-  // 只在初始化時接線。樂器各有乾聲，三條平行發送共用同一組空間效果。
-  async function createMixer(T) {
-    T.setContext(new T.Context({context:ctx,lookAhead:.095,updateInterval:.025}))
-    T.Transport.bpm.value=bpm
-    T.Transport.timeSignature=4
-    const eq=new T.EQ3({low:1.2,mid:0,high:1,lowFrequency:180,highFrequency:5200})
-    const glue=new T.Compressor({threshold:-18,ratio:2,attack:.025,release:.25,knee:12})
-    const limit=new T.Limiter(-1.5)
-    eq.chain(glue,limit,ctx.destination)
-
-    const tape=new T.Filter(2400,'lowpass')
-    const echo=new T.PingPongDelay('8n.',.34)
+  // 全部星星共用同一組效果器。乾聲不等待殘響建立，也不通過配樂的低通。
+  async function createEffects(T) {
+    if (T.getContext().rawContext!==ctx) T.setContext(new T.Context({context:ctx,lookAhead:.03}))
+    const chorus=new T.Chorus(1.2,2.8,.3).start()
+    chorus.wet.value=.24
+    const echo=new T.PingPongDelay('8n.',.28)
     echo.wet.value=1
-    tape.chain(echo,sky)
-    const shimmer=new T.PitchShift({pitch:12,windowSize:.08})
-    const halo=new T.Reverb({decay:4.2,wet:.65})
-    shimmer.chain(new T.Filter(3800,'lowpass'),halo,new T.Volume(-15),sky)
-    const space=new T.Reverb({decay:2.8,wet:.35}).connect(sky)
-    function send(source,target,amount) {
-      const gain=new T.Gain(amount).connect(target)
-      source.connect(gain)
-      return gain.gain
-    }
-
-    // 主曲低通只作用在伴奏，讓連線時的星音仍有清楚的高頻。
-    const music=new T.Filter(18000,'lowpass').connect(sky)
-    const felt=new T.Filter(4300,'lowpass').connect(music)
-    send(felt,space,.28)
-    send(felt,shimmer,.55)
-    // 取鋸齒波的低次泛音，混入三角波的奇次泛音，避開尖銳的高頻。
-    const bass=new T.MonoSynth({
-      oscillator:{type:'custom',partials:[1,.22,.17,.09,.04]},
-      filter:{type:'lowpass',rolloff:-12,Q:.6},
-      filterEnvelope:{attack:.04,decay:.32,sustain:.32,release:.32,baseFrequency:130,octaves:2},
-      envelope:{attack:.035,decay:.22,sustain:.7,release:.18},portamento:.022,volume:-21
-    })
-    bass.chain(new T.Filter(470,'lowpass'),new T.Distortion(.08),music)
-    const chorus=new T.Chorus(1.8,2.5,.35).start()
-    const tremolo=new T.Tremolo(3.2,.22).start()
-    chorus.chain(tremolo,music)
-    send(tremolo,space,.25)
-    const rhodes=new T.PolySynth(T.FMSynth,{
-      harmonicity:2,modulationIndex:1.6,oscillator:{type:'sine'},modulation:{type:'sine'},
-      envelope:{attack:.018,decay:.58,sustain:.22,release:.48},
-      modulationEnvelope:{attack:.008,decay:.23,sustain:.08,release:.25}
-    }).connect(chorus)
-    rhodes.volume.value=-22
-    const width=new T.StereoWidener(.7)
-    const cutoff=new T.Filter(450,'lowpass')
-    width.chain(cutoff,music)
-    const padSend=send(cutoff,shimmer,.13)
-    send(cutoff,space,.34)
-    const pads=['triangle','sine'].map((type,i)=>{
-      const synth=new T.PolySynth(T.Synth,{
-        oscillator:{type},envelope:{attack:1.04,decay:.62,sustain:.74,release:1.22}
-      }).connect(width)
-      synth.volume.value=i ? -30 : -25
-      return synth
-    })
-    const drums=new T.Gain(1).connect(music)
-    send(drums,space,.14)
-    const brush=new T.NoiseSynth({
-      noise:{type:'white'},envelope:{attack:.012,decay:.088,sustain:0,release:.032},volume:-26
-    })
-    brush.chain(new T.Filter(1200,'highpass'),new T.Filter(3400,'bandpass'),drums)
-    const leadFx=new T.Chorus(.86,3.1,.27).start().connect(music)
-    send(leadFx,tape,.22)
-    send(leadFx,shimmer,.8)
-    send(leadFx,space,.29)
-    const lead=new T.PolySynth(T.FMSynth,{
-      harmonicity:3,modulationIndex:.86,modulation:{type:'sine'},
-      envelope:{attack:.034,decay:.41,sustain:.32,release:.49},
-      modulationEnvelope:{attack:.006,decay:.14,sustain:.035,release:.24}
-    }).connect(leadFx)
-    lead.volume.value=-19
-
-    const starFx=new T.Chorus(1.25,2.8,.32).start().connect(sky)
-    send(starFx,tape,.28)
-    send(starFx,shimmer,.95)
-    send(starFx,space,.37)
-    const chime=new T.Panner(0).connect(starFx)
-    const wind=new T.NoiseSynth({
-      noise:{type:'pink'},envelope:{attack:.12,decay:.38,sustain:.05,release:.18},volume:-16
-    })
-    const breeze=new T.AutoFilter({frequency:.63,baseFrequency:550,octaves:2,
+    const shift=new T.PitchShift({pitch:12,windowSize:.08})
+    const halo=new T.Reverb({decay:4.2,wet:1})
+    const space=new T.Reverb({decay:2.8,wet:1})
+    const breeze=new T.AutoFilter({frequency:.64,baseFrequency:560,octaves:2.1,
       filter:{type:'bandpass',Q:1.4}}).start()
-    wind.chain(breeze,starFx)
-    const pedal=new T.PolySynth(T.FMSynth,{
-      harmonicity:2,modulationIndex:.91,modulation:{type:'sine'},
-      envelope:{attack:.22,decay:.45,sustain:.38,release:.76}
-    })
-    pedal.volume.value=-21
-    pedal.chain(new T.Distortion(.06),new T.Tremolo(2.3,.18).start(),starFx)
-    const pluck=new T.PolySynth(T.MonoSynth,{
-      oscillator:{type:'triangle'},envelope:{attack:.008,decay:.19,sustain:.1,release:.21},
-      filterEnvelope:{attack:.01,decay:.18,sustain:.08,release:.17,baseFrequency:520,octaves:2.4}
-    }).connect(starFx)
-    pluck.volume.value=-18
-    // 原生的短音與取樣也走相同的軌道。所有發送的回程都位於夜空靜音開關之前。
-    const input=target=>{
-      const gain=ctx.createGain()
-      T.connect(gain,target)
-      return gain
-    }
-    const kickIn=input(drums), sparkle=input(leadFx), metal=input(chime)
     await Promise.all([space.ready,halo.ready])
-    master.disconnect()
-    T.connect(master,eq)
-    keysIn.disconnect()
-    T.connect(keysIn,felt)
+    const pan=ctx.createStereoPanner()
+    const wind=ctx.createGain()
+    T.connect(wind,breeze)
+    breeze.connect(starsIn)
+    T.connect(pan,chorus)
+    chorus.connect(sky)
+    chorus.chain(new T.Filter(3100,'lowpass'),echo,new T.Gain(.23),sky)
+    chorus.chain(shift,new T.Filter(6600,'lowpass'),halo,new T.Volume(-15),sky)
+    chorus.chain(space,new T.Gain(.3),sky)
     starsIn.disconnect()
-    T.connect(starsIn,starFx)
-    return {T,music,bass,rhodes,pads,cutoff,padSend,brush,lead,kickIn,sparkle,
-      chime,metal,wind,pedal,pluck,poly:[rhodes,...pads,lead,pedal,pluck]}
+    starsIn.connect(pan)
+    return {pan,wind}
   }
-
-  // Salamander Grand Piano by Alexander Holm, CC BY 3.0, Tonejs/audio。
-  const keys=['C3','Ds3','Fs3','A3','C4','Ds4','Fs4','A4','C5','Ds5','Fs5','A5','C6']
+  // 僅遊戲的封網與過關和弦使用 Salamander，配樂不經取樣解碼。
+  const keys=['C3','Ds3','Fs3','A3','C4','Ds4','Fs4','A4','C5','Ds5']
   async function load() {
-    const status=$('#music').dataset
-    status.instrument='keyboard'
     if (!window.Tone) await loadScript($('#tone-source').content.querySelector('script').src)
     const T=window.Tone
-    mixer=await createMixer(T)
+    effects=await createEffects(T)
     const bank=await Promise.all(keys.map(key=>
       T.ToneAudioBuffer.load('https://tonejs.github.io/audio/salamander/'+key+'.mp3')))
-    if (bank.every(b=>b?.duration>0)) {
-      samples=bank
-      status.instrument='salamander'
-    }
+    if (bank.every(b=>b?.duration>0)) samples=bank
   }
   function prepare() {
-    if (!navigator.onLine) {
-      if (!samples) $('#music').dataset.instrument='keyboard'
-      return
-    }
-    if (!preparation) {
-      // 同一個載入工作供所有開關共用。CDN 過慢時先用本機琴音，不另起排程。
-      let timeout
-      const fallback=new Promise(resolve=>{timeout=setTimeout(resolve,5000)})
-      const ready=load().catch(()=>{if (!window.Tone) preparation=null})
-      preparation=Promise.race([ready,fallback]).finally(()=>clearTimeout(timeout))
-    }
-    return preparation
+    if (!navigator.onLine || preparation) return
+    preparation=load().catch(()=>{if (!window.Tone) preparation=null})
   }
   function buttons() {
-    const on=active()
-    $('#audio').setAttribute('aria-pressed',on)
-    $('#audio').setAttribute('aria-label',on?'關閉聲音':'開啟聲音')
-    $('#audio span').textContent=on?'靜音':'開啟聲音'
+    $('#audio').setAttribute('aria-pressed',enabled)
+    $('#audio').setAttribute('aria-label',enabled?'關閉聲音':'開啟聲音')
+    $('#audio span').textContent=enabled?'靜音':'開啟聲音'
     $('#music').setAttribute('aria-pressed',playing)
     $('#music').textContent=playing?'Ⅱ　暫停夜空配樂':'♫　開啟夜空配樂'
-    $('#melody').textContent=sequence?'停止星座旋律':(on?'':'開啟聲音並')+'播放這組星座的旋律'
+    $('#melody').textContent=sequence?'停止星座旋律':(enabled?'':'開啟聲音並')+'播放這組星座的旋律'
   }
-  async function enable() {
+  function enable() {
+    enabled=true
     try {
       if (!ctx) build()
-      enabled=true
-      const resumed=ctx.resume()
-      ramp(master,.78,.03)
-      ramp(sky,1,.08)
-      buttons()
-      await Promise.all([resumed,prepare()])
-      buttons()
-      return active()
-    } catch {
-      $('#audio span').textContent='無法開啟聲音'
-      return false
-    }
+      ctx.resume().catch(()=>{})
+      ramp(master,.78,.035)
+      ramp(sky,1,.07)
+      prepare()
+    } catch { /* 沒有 Web Audio 時仍由原生播放器播放 MP3。 */ }
+    buttons()
   }
   function init(button) {
+    media=new Audio()
+    media.loop=true
+    media.preload='metadata'
+    media.src='./audio/bgm.mp3'
     button.onclick=()=>{
       if (!enabled) return enable()
       enabled=false
       quiet()
-      master.gain.setTargetAtTime(0,ctx.currentTime,.008)
-      buttons()
+      if (master) ramp(master,0,.06)
     }
-    $('#music').onclick=()=>{
-      if (playing) return quiet(.5)
-      if (sequence) stopSequence()
-      if (clock) stopClock()
-      playing=true
-      begin()
-    }
-    const fadeSong=e=>{ if (e.target.closest('a')) quiet(.65) }
+    $('#music').onclick=()=>playing ? quiet() : startMusic()
+    const fadeSong=e=>{if (e.target.closest('a')) quiet()}
     $('#playlist').onclick=fadeSong
     $('#playlist').onauxclick=fadeSong
     window.addEventListener('online',()=>{if (active()) prepare()})
-    document.addEventListener('visibilitychange',()=>{ if (document.hidden) quiet(.45) })
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) quiet()
+      else if (!playing && !media.paused && performance.now()-fadeStarted>=800) media.pause()
+    })
+    window.addEventListener('pagehide',()=>{quiet(); media.pause()})
     buttons()
   }
 
@@ -240,7 +205,7 @@ const sound = (() => {
   }
   function piano(out,n,t,level,length=1.4) {
     if (samples) {
-      const index=Math.max(0,Math.min(12,Math.round((n-48)/3)))
+      const index=Math.max(0,Math.min(samples.length-1,Math.round((n-48)/3)))
       const src=ctx.createBufferSource(), env=ctx.createGain()
       src.buffer=samples[index]
       src.playbackRate.value=2**((n-48-index*3)/12)
@@ -270,285 +235,117 @@ const sound = (() => {
     voice(out,f*3.007,level*.08,t,.38)
   }
 
-  // C 大調，和弦表由根音開始。旋律寫法為 [十六分拍, MIDI 音高, 長度, 力度]。
-  // 81=A5。相同的旋律動機在 A 留白、B 補完、C 拉高，最後退回鋼琴。
-  const chords={
-    Cmaj9:[0,4,7,11,2], Cmaj7:[0,4,7,11], C6:[0,4,7,9], 'C/E':[0,4,7],
-    Fmaj9:[5,9,0,4,7], Fmaj7:[5,9,0,4], G6:[7,11,2,4], 'G/B':[7,11,2],
-    Gsus4:[7,0,2], G:[7,11,2], Em7:[4,7,11,2], Am7:[9,0,4,7],
-    Am9:[9,0,4,7,11], Dm9:[2,5,9,0,4], Dm7:[2,5,9,0]
-  }
-  const score=[
-    // A　先讓琴鍵和回聲互相應答。
-    ['Cmaj9',[[4,76,4,.52],[10,74,2,.43],[12,72,3,.47]]],
-    ['G/B',[[2,71,5,.45],[10,67,3,.4]]],
-    ['Am9',[[4,72,3,.52],[8,76,5,.54]]],
-    ['Em7',[[0,74,6,.46],[9,71,3,.4]]],
-    ['Fmaj9',[[2,69,2,.43],[4,72,5,.51],[12,76,3,.55]]],
-    ['C/E',[[0,76,4,.48],[6,72,4,.43]]],
-    ['Dm9',[[3,69,3,.46],[8,72,3,.49],[12,74,3,.53]]],
-    ['Gsus4',[[0,72,6,.49],[8,71,4,.44]],'G'],
-    // B　四音副句第一次唱完整，氣刷落在弱拍。
-    ['Fmaj9',[[0,76,5,.68],[6,72,2,.53],[8,69,3,.58],[12,72,3,.56]]],
-    ['G6',[[0,74,5,.66],[6,71,2,.52],[8,67,3,.55],[12,71,2,.53],[14,74,2,.59]]],
-    ['Em7',[[0,76,6,.69],[7,74,1,.51],[8,71,4,.55],[13,67,2,.49]]],
-    ['Am9',[[0,69,5,.6],[8,72,4,.59],[13,76,2,.57]]],
-    ['Dm9',[[0,77,6,.7],[6,76,2,.57],[8,74,3,.6],[12,72,3,.54]]],
-    ['Em7',[[0,71,4,.57],[5,74,2,.53],[8,76,6,.64]]],
-    ['Fmaj9',[[0,72,3,.56],[4,76,3,.62],[8,77,5,.68],[14,79,2,.61]]],
-    ['Gsus4',[[0,79,5,.68],[6,74,2,.53],[8,71,4,.54]],'G'],
-    // C　主題上移，長音的空隙交給高音碎光。
-    ['Cmaj9',[[0,79,6,.76],[6,76,2,.61],[8,72,3,.63],[12,76,3,.67]]],
-    ['G/B',[[0,74,5,.69],[6,71,2,.55],[8,74,3,.63],[12,79,3,.73]]],
-    ['Am9',[[0,81,6,.79],[6,79,2,.64],[8,76,4,.67],[13,72,2,.54]]],
-    ['Em7',[[0,71,3,.56],[4,74,3,.62],[8,76,6,.69]]],
-    ['Fmaj9',[[0,77,4,.71],[5,79,2,.63],[8,81,7,.8]]],
-    ['G6',[[0,79,5,.76],[6,76,2,.6],[8,74,3,.62],[12,71,3,.56]]],
-    ['Dm9',[[0,72,3,.56],[4,74,3,.63],[8,77,4,.71],[13,76,2,.57]]],
-    ['Gsus4',[[0,74,4,.66],[4,72,3,.59],[8,71,5,.54]],'G'],
-    // D　減去鼓和碎光，尾奏把第一句留給下一輪。
-    ['Cmaj9',[[0,76,5,.63],[6,74,2,.51],[8,72,5,.55]]],
-    ['Em7',[[0,71,6,.52],[9,67,4,.43]]],
-    ['Am7',[[2,69,4,.49],[8,72,3,.54],[12,76,3,.57]]],
-    ['G6',[[0,74,6,.52],[8,71,4,.45]]],
-    ['Fmaj7',[[0,69,3,.49],[4,72,4,.52],[10,76,4,.54]]],
-    ['C/E',[[0,72,6,.48],[10,67,3,.41]]],
-    ['Dm7',[[0,65,4,.42],[6,69,2,.41],[8,72,5,.48]]],
-    ['Gsus4',[[0,72,6,.47],[8,71,3,.4],[12,67,2,.37]],'G']
-  ]
-  const filterCurve=[
-    420,440,470,450,490,455,470,490, 560,630,700,770,860,930,1020,1100,
-    1500,1740,1890,2020,2200,2150,2100,2030, 1720,1480,1240,990,780,610,500,420
-  ]
-  // 各段左手分解和弦的拍點及級數。轉位和弦只改變最低音。
-  const patterns=[
-    [[0,0],[4,2],[7,4],[10,1],[14,3]],
-    [[0,0],[3,2],[6,3],[8,1],[11,4],[14,2]],
-    [[0,0],[2,2],[5,4],[7,3],[8,1],[10,2],[13,3],[15,4]],
-    [[0,0],[4,2],[8,1],[11,3]]
-  ]
-  function harmony(index,tick) {
-    const row=score[index]
-    return tick>=8 && row[2] ? row[2] : row[0]
-  }
-  function note(name,degree,octave=4) {
-    const tones=chords[name]
-    return 12*(octave+1)+tones[degree%tones.length]
-  }
-  const bassNote=name=>36+({'G/B':11,'C/E':4}[name]??chords[name][0])
-  function band(index,tick,t) {
-    const section=Math.floor(index/8), peak=section===2
-    const name=harmony(index,tick), row=score[index]
-    const n=(degree,octave)=>note(name,degree,octave)
-    const m=mixer
-    const key=patterns[section].find(([at])=>at===tick)
-    if (key && !(index===31 && tick>8)) {
-      const degree=key[1]
-      const pitch=degree===0 ? n(0,3) : n(degree,degree===2 ? 3 : 4)
-      piano(keysIn,pitch,t,[.05,.041,.045,.042][section]*(tick%4 ? .74 : 1),step*2.8)
-    }
-    for (const [at,pitch,duration,v] of row[1]) {
-      if (tick!==at) continue
-      if (!m || section===0 || section===3) piano(keysIn,pitch,t,.12*v,duration*step)
-      else m.lead.triggerAttackRelease(hz(pitch),duration*step*.94,t,v)
-    }
-    if (!m) return
-    if (tick===0) {
-      m.cutoff.frequency.rampTo(filterCurve[index],2.8,t)
-      m.padSend.rampTo(peak ? .86 : section===1 ? .34 : .13,1.4,t)
-    }
-    const half=!!row[2]
-    if (tick===0 || (half && tick===8)) {
-      const length=(half ? 6.5 : 13.6)*step
-      const padLevel=[.32,.48,.68,.38][section]
-      m.pads[0].triggerAttackRelease([n(0,3),n(2)].map(hz),length,t,padLevel)
-      m.pads[1].triggerAttackRelease([n(1),n(3)].map(hz),length,t,padLevel*.9)
-      m.bass.triggerAttackRelease(hz(bassNote(name)),peak ? 6*step : length,t,peak ? .78 : .56)
-    }
-    if (peak && !half && (tick===7 || tick===11)) {
-      m.bass.triggerAttackRelease(hz(tick===7 ? n(2,2) : bassNote(name)),3.2*step,t,.62)
-    }
-    if (tick===3 || (tick===10 && section!==0)) {
-      m.rhodes.triggerAttackRelease([n(1,3),n(3),n(2)].map(hz),step*(peak ? 3 : 4.6),t,peak ? .54 : .41)
-    }
-    if (section===1 || peak) {
-      if (tick===4 || tick===12 || (peak && (tick===2 || tick===10 || tick===15))) {
-        m.brush.triggerAttackRelease(.065,t,tick%4 ? .29 : .68)
+  // 短音使用衰減很快的非整數倍泛音或掃頻，不為錄音另配固定音高的和弦。
+  const textures=['glass','dust','drop','wash','dust','breeze']
+  let pink
+  function brush(out,time,duration,volume,frequency,attack) {
+    if (!pink) {
+      // 只建立一段短粉紅噪音，每次觸發另開有明確終點的播放節點。
+      pink=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*2),ctx.sampleRate)
+      const data=pink.getChannelData(0)
+      let a=0,b=0,c=0
+      for (let i=0;i<data.length;i++) {
+        const x=Math.random()*2-1
+        a=.99765*a+x*.099046
+        b=.963*b+x*.296516
+        c=.57*c+x*1.05269
+        data[i]=(a+b+c+x*.1848)*.16
       }
     }
-    if (peak) {
-      if (tick===0 || tick===8 || (tick===11 && index%2===0))
-        voice(m.kickIn,106,tick===0 ? .17 : .115,t,.32,'sine',.008,43)
-      if (tick===5 || tick===13) {
-        const glints=tick===5 ? [0,2,1,3] : [3,1,2,0]
-        glints.forEach((d,i)=>voice(m.sparkle,hz(n(d,5)),[.006,.011,.015,.008][i],t+i*.066,.16,'sine',.018))
-      }
-    }
+    const src=ctx.createBufferSource(), filter=ctx.createBiquadFilter(), env=ctx.createGain()
+    src.buffer=pink
+    filter.type='bandpass'
+    filter.Q.value=.87
+    filter.frequency.setValueAtTime(frequency*.53,time)
+    filter.frequency.exponentialRampToValueAtTime(frequency,time+attack)
+    filter.frequency.exponentialRampToValueAtTime(frequency*.62,time+duration)
+    env.gain.setValueAtTime(0,time)
+    env.gain.linearRampToValueAtTime(volume,time+attack)
+    env.gain.exponentialRampToValueAtTime(.00001,time+duration)
+    src.connect(filter).connect(env).connect(out)
+    src.start(time,0,duration)
   }
-
-  // 每顆星記住節奏與級數，實際音高在發聲的那一拍才查表。
-  const timbres=['chime','grain','pedal','pluck','grain','wind']
-  const rhythms=[[0,3,7,11],[0,2,6,10],[0,4,7,12],[0,3,5,10],[0,2,4,8],[0,5,9,12]]
-  const shapes=[[0,2,1,3],[2,1,3,0],[1,3,2,0],[0,1,2,1],[3,2,0,1],[2,1,0,2]]
-  function motif(star) {
+  function texture(story,preview=false,order=null) {
+    if (!active()) return
+    const t=ctx.currentTime+.012
+    const type=textures[story.kind]
     let hash=17
-    for (const ch of star.message+star.author) hash=(hash*31+ch.codePointAt(0))>>>0
-    const kind=star.kind
-    return {type:timbres[kind],rhythm:rhythms[kind],shape:shapes[kind],
-      shift:hash%3,pan:(hash%2 ? 1 : -1)*.55}
-  }
-  function strike(part,i,name,t,preview=false) {
-    const {type,shape,shift,pan}=part
-    const degree=shape[i]+shift
-    const n=(d=degree,octave=4)=>note(name,d,octave)
-    const m=mixer, quiet=preview ? .29 : 1
-    if (!m) return piano(starsIn,n(),t,.061*quiet,.36)
-    if (type==='chime') {
-      m.chime.pan.rampTo(i%2 ? pan : -pan,.12,t)
-      const f=hz(n(degree,5))
-      for (const [ratio,level,len] of [[1,.041,.85],[2.73,.009,.38],[4.16,.003,.23]]) {
-        voice(m.metal,f*ratio,level*quiet,t,len,'sine',.008)
+    for (const ch of story.id) hash=(hash*31+ch.codePointAt(0))>>>0
+    const color=.92+(hash%17)*.01
+    const side=order===null ? (hash%2 ? 1 : -1) : (order%2 ? 1 : -1)
+    if (effects) {
+      const pan=effects.pan.pan
+      automate(pan,side*(preview ? .29 : .57),.085)
+      pan.linearRampToValueAtTime(-side*.33,t+(preview ? .24 : 1.15))
+    }
+    ramp(sky,1,.035)
+    if (preview) {
+      if (type==='breeze' || type==='wash') brush(starsIn,t,.19,.06,2300,.042)
+      else brush(starsIn,t,.085,.042,4600,.009)
+      return
+    }
+    if (type==='glass') {
+      for (const [offset,f] of [[0,1885],[.13,2652],[.34,2217],[.55,3432]]) {
+        for (const [ratio,amp] of [[1,.012],[1.637,.005],[2.713,.002]]) {
+          const pitch=f*color*ratio
+          voice(starsIn,pitch,amp,t+offset,.56/ratio,'sine',.006,pitch*.978)
+        }
       }
-    } else if (type==='wind') {
-      if (i===0) m.wind.triggerAttackRelease(preview ? .09 : .45,t,quiet*.85)
-      if (!preview) voice(starsIn,hz(n()),.027,t,.56,'sine',.11)
-    } else if (type==='pedal') {
-      const pitches=preview ? [n()] : [n(),n(degree+2,3)]
-      m.pedal.triggerAttackRelease(pitches.map(hz),preview ? .18 : .47,t,.57*quiet)
-    } else if (type==='grain') {
-      const count=preview ? 2 : 5
-      for (let j=0;j<count;j++) {
-        const pitch=n(degree+[0,2,1,3,2][j],5)
-        voice(starsIn,hz(pitch),[.018,.023,.027,.016,.009][j]*quiet,t+j*.032,.125,'sine',.011)
+    } else if (type==='breeze') {
+      brush(effects?.wind || starsIn,t,1.23,.41,2250*color,.39)
+    } else if (type==='dust') {
+      const freqs=[3880,5100,3120,5790,4410,3650,4900,3320,5200]
+      freqs.forEach((f,i)=>{
+        const at=t+i*.042+i*i*.005
+        brush(starsIn,at,.084,.078,f*color,.009)
+        voice(starsIn,f*color,.005,at,.054,'sine',.005,f*.79)
+      })
+    } else if (type==='drop') {
+      for (const [offset,f,amp] of [[0,426,.069],[.19,618,.033]]) {
+        voice(starsIn,f*color,amp,t+offset,.18,'sine',.006,f*1.86)
+        voice(starsIn,f*2.69,.015,t+offset,.076,'sine',.003,f*2.12)
+        brush(starsIn,t+offset,.063,.055,1420,.007)
       }
     } else {
-      m.pluck.triggerAttackRelease(hz(n()),.23,t,.65*quiet)
+      brush(starsIn,t,1.73,.14,690*color,.57)
+      brush(starsIn,t+.17,1.36,.081,1340*color,.45)
     }
   }
   function star(story,preview=false) {
     if (!active() || sequence) return
     const now=ctx.currentTime
-    if (preview && (clock?.solo || now-lastHover<.26 || now-lastStar<1.36)) return
-    if (!preview && now-lastStar<.085) return
+    if (preview && (now-lastHover<.26 || now-lastStar<1.15)) return
+    if (!preview && now-lastStar<.10) return
     lastHover=now
     if (!preview) lastStar=now
-    if (!playing && !clock) ramp(sky,1,.055)
-    const part=motif(story)
-    if (preview) {
-      const pos=clock ? Math.max(0,Math.floor((now+.025-clock.start)/step)) : 0
-      return strike(part,0,playing ? harmony(Math.floor(pos/16)%32,pos%16) : 'Cmaj9',now+.025,true)
-    }
-    // 點星只替換尚未奏出的星音，不改變主曲的時鐘、增益或濾波器。
-    if (playing && !clock) {
-      pendingStar=part
-      return
-    }
-    if (!clock) startClock()
-    clock.solo={part,start:clock.next}
+    texture(story,preview)
   }
-  function setFocus(on) {
-    if (mixer) mixer.music.frequency.rampTo(on ? 850 : 18000,on ? .65 : 1.22)
+  function stopSequence() {
+    if (!sequence) return
+    const previous=sequence
+    sequence=null
+    clearTimeout(previous.timer)
+    previous.highlight(-1)
+    focus(false)
+    buttons()
   }
   function playSequence(list,highlight) {
     if (sequence) return stopSequence()
     if (list.length<3 || list.length>5) return
-    pendingStar=null
-    sequence={parts:list.map(motif),highlight,start:0}
-    if (clock && playing) {
-      clock.solo=null
-      sequence.start=Math.ceil(clock.next/4)*4
-      setFocus(true)
-      buttons()
-    } else {
-      if (clock) stopClock()
-      begin()
-    }
-  }
-  function stopSequence() {
-    if (!sequence) return
-    sequence.highlight(-1)
-    sequence=null
-    setFocus(false)
-    if (!playing) {
-      request++
-      stopClock()
-    }
+    enable()
+    const current=sequence={highlight,timer:null}
+    focus(true)
     buttons()
-  }
-
-  // Tone.Transport 每十六分音符回呼一次。沒有 Tone.js 時才用本機時鐘。
-  function perform(c,tick,t) {
-    const bar=Math.floor(tick/16)%score.length, at=tick%16
-    c.next=tick+1
-    if (sequence) {
-      const seq=sequence
-      const elapsed=tick-seq.start, i=Math.floor(elapsed/16)
-      if (i>=seq.parts.length) {
-        stopSequence()
-        if (!playing) return
-      } else if (i>=0) {
-        const part=seq.parts[i], local=elapsed%16
-        if (local===0) {
-          const light=()=>{if (sequence===seq) seq.highlight(i)}
-          if (mixer) mixer.T.Draw.schedule(light,t)
-          else light()
-        }
-        const j=part.rhythm.indexOf(local)
-        if (j>=0) strike(part,j,harmony(bar,at),t)
-      }
+    let index=0
+    function next() {
+      if (sequence!==current) return
+      if (index===list.length) return stopSequence()
+      highlight(index)
+      texture(list[index],false,index)
+      index++
+      current.timer=setTimeout(next,1700)
     }
-    if (playing || sequence) band(bar,at,t)
-    if (c.solo) {
-      const {part,start}=c.solo
-      const offset=tick-start
-      const phrase=part.rhythm.map(at=>Math.round(at/2))
-      const i=phrase.indexOf(offset)
-      if (i>=0) strike(part,i,playing ? harmony(bar,at) : 'Cmaj9',t)
-      if (offset>=phrase[3]) c.solo=null
-    }
-    if (!playing && !sequence && !c.solo) stopClock()
-  }
-  function startClock() {
-    if (clock) return
-    const c=clock={start:ctx.currentTime+.13,next:0,transport:mixer?.T.Transport}
-    if (c.transport) {
-      c.transport.scheduleRepeat(time=>{
-        if (clock!==c || !active()) return
-        const tick=Math.round((time-c.start)/step)
-        if (tick>=c.next) perform(c,tick,time)
-      },'16n',0)
-      c.transport.start(c.start,0)
-    } else {
-      c.timer=setInterval(()=>{
-        if (clock!==c || !active()) return
-        const now=ctx.currentTime
-        c.next=Math.max(c.next,Math.floor((now-c.start)/step))
-        const t=c.start+c.next*step
-        if (t<now+.09) perform(c,c.next,Math.max(now,t))
-      },40)
-    }
-  }
-  function stopClock() {
-    if (!clock) return
-    const c=clock
-    clock=null
-    clearInterval(c.timer)
-    if (c.transport) {
-      c.transport.stop()
-      c.transport.cancel(0)
-    }
-  }
-  async function begin() {
-    const id=++request
-    const ok=await enable()
-    if (id!==request) return
-    if (!ok) return quiet()
-    setFocus(!!sequence)
-    startClock()
-    if (pendingStar) {
-      clock.solo={part:pendingStar,start:clock.next}
-      pendingStar=null
-    }
+    current.timer=setTimeout(next,playing ? 900 : 100)
   }
   function stopPulse() {
     if (!pulse) return
@@ -557,27 +354,11 @@ const sound = (() => {
     ramp(old,0,.012)
     setTimeout(()=>old.disconnect(),70)
   }
-  function quiet(fade=.07) {
-    request++
-    playing=false
-    pendingStar=null
-    sequence?.highlight(-1)
-    sequence=null
-    stopClock()
+  function quiet() {
+    pauseMusic()
+    stopSequence()
     stopPulse()
-    if (ctx) {
-      ramp(sky,0,fade)
-      for (const input of [keysIn,starsIn]) {
-        for (const source of input.sources||[]) source.stop(ctx.currentTime+fade)
-      }
-    }
-    if (mixer) {
-      for (const synth of mixer.poly) synth.releaseAll()
-      mixer.bass.triggerRelease()
-      mixer.wind.triggerRelease()
-      mixer.brush.triggerRelease()
-      setFocus(false)
-    }
+    if (sky) ramp(sky,0,.1)
     buttons()
   }
   function page() {
@@ -629,6 +410,6 @@ const sound = (() => {
     thump(185,.48,.56)
     ;[48,55,64,67,72].forEach((n,i)=>piano(room,n,ctx.currentTime+.08+i*.024,.077,2.6))
   }
-  return {init,page,pencil,whistle,star,playSequence,stopSequence,heartbeat,stopPulse,impact,quiet,motif,
+  return {init,page,pencil,whistle,star,playSequence,stopSequence,heartbeat,stopPulse,impact,quiet,
     wood,drop:()=>thump(134,.31,.39),receive}
 })()

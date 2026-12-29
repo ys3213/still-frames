@@ -63,14 +63,13 @@
   </div></article>
 
   <article><h2><small>04</small>夜空聲音設計與互動星空留言板</h2><div>
-    <p>「今天要聽」裡的歌可以到 Spotify 或 YouTube 聽。留在頁面上的這段配樂，我用 Tone.js 寫了 32 小節。開頭只聽得見幾個鋼琴音和很淡的底色，等氣刷帶出拍子，主奏才把那句旋律完整彈一遍。到了副歌，大鼓和低音一起往前推，最後再把旋律交還給鋼琴。</p>
-    <p>我把聲音分成低音、琴鍵、合成器長音、打擊樂和主奏五軌。低音加一點失真，保留類比合成器的暖度。Salamander 鋼琴底下疊著電鋼琴，長音的低通濾波器則隨著樂段慢慢打開。幾條音軌共用一組效果器，PingPong Delay 讓回音按附點八分音符在左右聲道間交替，Shimmer 則把一小部分聲音升高八度再送進殘響。副歌裡浮在旋律上方的亮音就是這樣來的。</p>
+    <p>原本嘗試全用程式合成背景配樂，但總覺得少了真實樂器的層次與情緒起伏，後來改用 Suno 做出這首帶有後搖滾與鋼琴氛圍的純音樂作為基底——開頭安靜、中段推高情緒、最後又回到平靜的鋼琴聲，剛好呼應整個網站從比賽高潮走進深夜星空的節奏。</p>
+    <p>網頁裡的 Tone.js 與 Web Audio 則專注在互動混音：點擊星星會疊上風鈴、晚風氣刷、星塵碎光這類不搶調性的空間音效，連出星座播放時則會替背景音樂掛上柔和的低通濾波，讓星光音效在夜霧般的音場裡依序展開，聽起來更自然，也不會打斷原本的音樂。</p>
     <h3>一則故事的聲音與位置</h3>
-    <p>滑鼠掠過星星時，偶爾會聽見風鈴的金屬泛音，或是一陣氣刷般的風聲。點開故事，帶著踏板效果的電鋼琴和撥弦聲會跟著當下的和弦選音。連成星座後，原曲的拍子照走，我把伴奏的高頻稍微收起來，讓每顆星依序接奏一小節。最後一顆星唱完，伴奏才慢慢恢復原來的亮度。</p>
     <p>星星的位置用畫布寬高的比例記錄。新增時先試算 120 個位置，選離鄰星最遠的那個。螢幕變窄時，再依實際像素間距把太靠近的星移到附近空位。明信片則另外開一張 2400 × 1600 的 Canvas 重畫星座和摘句，在手機上也能存下完整尺寸的 PNG。</p>
-    <p>留言和共鳴存在目前瀏覽器的 <code>localStorage</code>。點開自己留下的星星，就能更換分類或刪除留言。換個分類，星色和樂句也會跟著變。這些讀寫操作都集中在 <code>STAR_STORE</code>，日後接上遠端資料庫時，星空的繪製方式可以沿用。</p>
+    <p>留言和共鳴存在目前瀏覽器的 <code>localStorage</code>。點開自己留下的星星，就能更換分類或刪除留言。換個分類，星色和音效也會跟著變。這些讀寫操作都集中在 <code>STAR_STORE</code>，日後接上遠端資料庫時，星空的繪製方式可以沿用。</p>
     <a href="./index.html#night">聽聽星座的旋律 ↗</a>
-    <p class="credit">鋼琴取樣由 Alexander Holm 錄製，取自 <a href="https://github.com/Tonejs/audio/blob/master/salamander/README" target="_blank" rel="noopener">Salamander Grand Piano</a>，採 <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a> 授權。</p>
+    <p class="credit">遊戲音效中的鋼琴取樣由 Alexander Holm 錄製，取自 <a href="https://github.com/Tonejs/audio/blob/master/salamander/README" target="_blank" rel="noopener">Salamander Grand Piano</a>，採 <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a> 授權。</p>
   </div></article>
 
   <article><h2><small>05</small>工具協作與創作初衷</h2><div>
