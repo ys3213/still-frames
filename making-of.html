@@ -67,7 +67,7 @@
     <p>網頁裡的 Tone.js 與 Web Audio 則專注在互動混音：點擊星星會疊上風鈴、晚風氣刷、星塵碎光這類不搶調性的空間音效，連出星座播放時則會替背景音樂掛上柔和的低通濾波，讓星光音效在夜霧般的音場裡依序展開，聽起來更自然，也不會打斷原本的音樂。</p>
     <h3>一則故事的聲音與位置</h3>
     <p>星星的位置用畫布寬高的比例記錄。新增時先試算 120 個位置，選離鄰星最遠的那個。螢幕變窄時，再依實際像素間距把太靠近的星移到附近空位。明信片則另外開一張 2400 × 1600 的 Canvas 重畫星座和摘句，在手機上也能存下完整尺寸的 PNG。</p>
-    <p>留言和共鳴存在目前瀏覽器的 <code>localStorage</code>。點開自己留下的星星，就能更換分類或刪除留言。換個分類，星色和音效也會跟著變。這些讀寫操作都集中在 <code>STAR_STORE</code>，日後接上遠端資料庫時，星空的繪製方式可以沿用。</p>
+    <p>你在手機上寫下的故事，另一個人用電腦打開這片夜空也能讀到。留言存放在 Firebase Firestore，送出時用的是 Firebase 匿名驗證，不用先註冊。資料庫的安全規則會核對每則留言的作者身分，只有本人能改寫內容、換星色或刪除。這個身分跟著原來的瀏覽器走，換裝置或清除網站資料後，就無法再用原來的身分編輯。需要處理不適合公開的留言時，我可以從 Firebase 後台維護。</p>
     <a href="./index.html#night">聽聽星座的旋律 ↗</a>
     <p class="credit">遊戲音效中的鋼琴取樣由 Alexander Holm 錄製，取自 <a href="https://github.com/Tonejs/audio/blob/master/salamander/README" target="_blank" rel="noopener">Salamander Grand Piano</a>，採 <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a> 授權。</p>
   </div></article>

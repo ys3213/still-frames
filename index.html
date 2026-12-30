@@ -109,6 +109,7 @@
     <button class="close" aria-label="收起故事">×</button>
     <h3></h3><p></p><button id="resonate"></button>
     <div id="own-star" hidden>
+      <button id="edit-star">編輯內容</button>
       <label>更換分類 <select id="star-kind" aria-label="更換分類與顏色"></select></label>
       <button id="remove-star">刪除</button>
     </div>
@@ -142,7 +143,8 @@
       <label>最近讓你覺得活著真好的小事<textarea name="message" rows="4" required maxlength="300"></textarea></label>
       <label>署名<input name="author" maxlength="16" placeholder="匿名"></label>
       <fieldset><legend>選擇星色</legend></fieldset>
-      <button type="submit">送往夜空 ↗</button>
+      <small id="story-status" role="status" hidden></small>
+      <button type="submit">送往公開夜空 ↗</button>
     </form>
   </dialog>
   <div id="notice" role="status"></div>

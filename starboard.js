@@ -92,13 +92,59 @@ function postcard(stars, points, w, h) {
   return canvas
 }
 
+// 優先保留原座標。重疊時從等距格點選最接近的空位，星數增加才往下延展。
+function skyLayout(coords,w) {
+  const margin=28, gap=64
+  const cols=Math.max(1,Math.floor((w-2*margin)/gap)+1)
+  const visitors=coords.length-seeds.length
+  let height=Math.ceil(Math.max(490,Math.min(720,w*.46),Math.ceil(visitors/cols)*gap))
+  while (true) {
+    const fixed=coords.slice(0,seeds.length).map(([u,v])=>[u*w,v*height])
+    const free=(x,y,placed)=>x>=26 && x<=w-26 && y>=26 && y<=height-26 &&
+      placed.every(([a,b],i)=>Math.hypot(x-a,y-b)>=56 &&
+        (!hints[seeds[i]?.id] || Math.abs(x-a)>91 || Math.abs(y-b-34)>33))
+    const slots=[]
+    const rows=Math.floor((height-2*margin)/gap)+1
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) {
+      const x=margin+c*(w-2*margin)/Math.max(1,cols-1)
+      const y=margin+r*(height-2*margin)/(rows-1)
+      if (free(x,y,fixed)) slots.push([x,y])
+    }
+    if (slots.length<visitors) {height+=gap; continue}
+    const placed=[...fixed]
+    for (const [u,v] of coords.slice(seeds.length)) {
+      const x=u*w, y=v*height
+      // 如果有足夠的備用格位，直接採用原本的不規則座標。
+      if (free(x,y,placed)) {
+        const rest=slots.filter(([a,b])=>Math.hypot(x-a,y-b)>=56)
+        if (rest.length>=coords.length-placed.length-1) {
+          placed.push([x,y])
+          slots.splice(0,slots.length,...rest)
+          continue
+        }
+      }
+      let best=0, distance=Infinity
+      slots.forEach(([a,b],i)=>{
+        const d=(x-a)**2+(y-b)**2
+        if (d<distance) {best=i; distance=d}
+      })
+      placed.push(slots.splice(best,1)[0])
+    }
+    return {height,placed}
+  }
+}
+
 async function initStars() {
   const sky = $('#sky'), canvas = $('#sky canvas'), ctx = canvas.getContext('2d')
   const lights = $('#lights'), letter = $('#letter'), compose = $('#compose')
   const form = $('#compose form')
   let stars = await STAR_STORE.list()
   const coords = []
-  for (const star of stars) coords.push(positions[star.id] || star.position || newPosition(coords))
+  function setCoords() {
+    coords.length=0
+    for (const star of stars) coords.push(positions[star.id] || star.position || newPosition(coords))
+  }
+  setCoords()
   let w, h, points, active = -1, linking = false, chosen = []
   let sounding = -1
   let meteor = null, nextMeteor = 0, running = false, animation, last = 0, noticeTimer
@@ -112,34 +158,20 @@ async function initStars() {
     noticeTimer = setTimeout(() => { $('#notice').textContent = '' }, 3500)
   }
   function layout() {
-    w = sky.clientWidth
-    h = Math.max(490, Math.min(720,w*.46), Math.ceil(stars.length*5500/w))
-    sky.style.height = h+'px'
-    const scale = Math.min(devicePixelRatio,2)
-    canvas.width = w*scale
-    canvas.height = h*scale
+    w = Math.max(100,sky.clientWidth)
+    const grid=skyLayout(coords,w)
+    h=grid.height
+    sky.style.height=h+'px'
+    const scale=Math.min(devicePixelRatio,2)
+    canvas.width=w*scale
+    canvas.height=h*scale
     ctx.scale(scale,scale)
-    points = []
-    for (const [i,[u,v]] of coords.entries()) {
-      let x = u*w, y = v*h
-      // 窄螢幕避開其他星星的觸控範圍。
-      function free(a,b) {
-        return a>=23 && a<w-23 && b>=23 && b<h-23 &&
-          points.every((p,j)=>Math.hypot(p.x-a,p.y-b)>54 &&
-            (!hints[stars[j].id] || Math.abs(a-p.x)>91 || Math.abs(b-p.y-34)>33))
-      }
-      if (!free(x,y)) {
-        let nearest = Infinity
-        for (let a=26;a<w-22;a+=24) for (let b=26;b<h-22;b+=24) {
-          const d = Math.hypot(a-u*w,b-v*h)
-          if (d<nearest && free(a,b)) { x=a; y=b; nearest=d }
-        }
-      }
-      points.push({x,y,baseX:x,baseY:y})
-      const button = lights.children[i]
-      button.style.left = x+'px'
-      button.style.top = y+'px'
-    }
+    points=grid.placed.map(([x,y],i)=>{
+      const button=lights.children[i]
+      button.style.left=x+'px'
+      button.style.top=y+'px'
+      return {x,y,baseX:x,baseY:y}
+    })
     draw(performance.now())
   }
   function createStar(star,i) {
@@ -151,7 +183,7 @@ async function initStars() {
       button.append(hint)
     }
     button.onpointerenter = e => {
-      if (e.pointerType==='mouse') sound.star(star,true)
+      if (e.pointerType==='mouse') sound.star(stars[i],true)
     }
     button.onclick = () => {
       sound.stopSequence()
@@ -240,19 +272,54 @@ async function initStars() {
     })
     draw(performance.now())
   }
-  function read(i) {
-    active = i
-    const star = stars[i]
-    sound.star(star)
-    letter.hidden = false
-    $('#own-star').hidden = !star.editable
-    $('#star-kind').value = star.kind
-    $('#letter h3').textContent = star.author + '　／　' + colors[star.kind][0]
-    $('#letter p').textContent = star.message
-    $('#resonate').textContent = '點亮共鳴 ✦　' + star.likes
+  function showCard(star) {
+    letter.hidden=false
+    $('#own-star').hidden=!star.editable
+    $('#star-kind').value=star.kind
+    $('#letter h3').textContent=star.author+'　／　'+colors[star.kind][0]+(star.local?'（僅此裝置）':'')
+    $('#letter p').textContent=star.message
+    $('#resonate').disabled=star.liked
+    $('#resonate').textContent=(star.liked?'已點亮 ✦　':'點亮共鳴 ✦　')+star.likes
     letter.style.setProperty('--star',colors[star.kind][1])
+  }
+  function read(i) {
+    active=i
+    sound.star(stars[i])
+    showCard(stars[i])
     update()
     letter.scrollIntoView({block:'nearest',behavior:reduce.matches ? 'instant' : 'smooth'})
+  }
+
+  // 快照抵達時依照文件 ID 重找索引，避免其他人刪除留言後，連線或故事跳到隔壁。
+  let waitingFor=null, editing=null
+  function sync(next) {
+    const index=new Map(next.map((s,i)=>[s.id,i]))
+    const move=i=>index.get(stars[i]?.id)??-1
+    const moved=next.length!==stars.length || next.some((s,i)=>s.id!==stars[i].id ||
+      String(s.position)!==String(stars[i].position) || s.author!==stars[i].author)
+    const selected=chosen.map(move).filter(i=>i>=0)
+    if (selected.length!==chosen.length) sound.stopSequence()
+    active=move(active)
+    sounding=move(sounding)
+    chosen=selected
+    if (meteor?.index!==undefined) {
+      meteor.index=move(meteor.index)
+      if (meteor.index<0) meteor=null
+    }
+    stars=next
+    if (moved) {
+      setCoords()
+      lights.replaceChildren()
+      stars.forEach(createStar)
+      layout()
+    }
+    if (active>=0) showCard(stars[active])
+    else letter.hidden=true
+    if (waitingFor && index.has(waitingFor)) {
+      const i=index.get(waitingFor)
+      waitingFor=null
+      shoot(i,true)
+    } else update()
   }
   function clear() {
     sound.stopSequence()
@@ -277,35 +344,38 @@ async function initStars() {
   const kindMenu=$('#star-kind')
   const colorNames=['暖金','夕杏','霧粉','淺藍','月荷','淡紫']
   colors.forEach(([name],i)=>kindMenu.add(new Option(name+' · '+colorNames[i],i)))
+  function failure(error) {
+    if (error.code==='permission-denied') return '這次變更未獲授權，請確認是否使用原來的瀏覽器。'
+    return STAR_STORE.mode==='cache' ? '目前無法連上共享夜空，請稍後再試。' : '變更沒有送出，請稍後再試。'
+  }
   kindMenu.onchange=async()=>{
     const star=stars[active], kind=Number(kindMenu.value)
     if (!star?.editable || !colors[kind] || kind===star.kind) return
-    const saved=await STAR_STORE.changeKind(star.id,kind)
-    star.kind=kind
-    if (stars[active]===star) read(active)
-    if (!saved) notice('這次變更只會保留到關閉頁面。')
+    kindMenu.disabled=true
+    try {
+      await STAR_STORE.changeKind(star.id,kind)
+      if (stars[active]?.id===star.id) sound.star({...star,kind})
+    } catch (error) {
+      if (stars[active]?.id===star.id) kindMenu.value=star.kind
+      notice(failure(error))
+    } finally {kindMenu.disabled=false}
   }
   $('#remove-star').onclick=async()=>{
     const star=stars[active]
     if (!star?.editable || !confirm('要刪除這顆星和它的故事嗎？刪除後就無法復原。')) return
-    const saved=await STAR_STORE.remove(star.id)
-    const i=stars.indexOf(star)
-    if (i<0) return
-    clear()
-    stars.splice(i,1)
-    coords.splice(i,1)
-    // 重新綁定按鈕的索引，避免刪掉中間一顆後讀到下一則故事。
-    lights.replaceChildren()
-    stars.forEach(createStar)
-    layout()
-    update()
-    $('#add').focus({preventScroll:true})
-    notice(saved?'已刪除這顆星。':'這次刪除只在目前頁面生效。')
+    $('#remove-star').disabled=true
+    try {
+      await STAR_STORE.remove(star.id)
+      if (active<0) $('#add').focus({preventScroll:true})
+      notice('已刪除這顆星。')
+    } catch (error) {notice(failure(error))}
+    finally {$('#remove-star').disabled=false}
   }
-  $('#resonate').onclick = async () => {
-    const star = stars[active]
-    $('#resonate').textContent = '已點亮 ✦　' + (++star.likes)
-    if (!await STAR_STORE.star(star.id)) notice('這次的共鳴會保留到關閉頁面。')
+  $('#resonate').onclick=async()=>{
+    const star=stars[active]
+    if (!star || star.liked) return
+    try {await STAR_STORE.star(star.id)}
+    catch (error) {notice(failure(error))}
   }
   $('#connect').onclick = () => {
     const start = !linking
@@ -314,7 +384,7 @@ async function initStars() {
     update()
   }
   $('#random').onclick = () => {
-    const others = seeds.map((_,i)=>i).filter(i=>i!==active)
+    const others = stars.map((_,i)=>i).filter(i=>i!==active && !stars[i].editable && !stars[i].local)
     shoot(others[Math.floor(Math.random()*others.length)])
   }
   $('#melody').onclick = () => {
@@ -335,27 +405,53 @@ async function initStars() {
   }
   $('#compose fieldset').insertAdjacentHTML('beforeend',colors.map(([name,c],i)=>
     `<label style="--star:${c}"><input type="radio" name="kind" value="${i}" ${i===0?'checked':''}>${colorNames[i]}<small>${name}</small></label>`).join(''))
-  $('#add').onclick = () => compose.showModal()
-  $('#compose .close').onclick = () => compose.close()
-  form.onsubmit = async e => {
-    e.preventDefault()
-    const message = form.elements.message.value.trim()
-    if (!message) return form.elements.message.focus()
-    const star = {id:'s'+Date.now(), author:form.elements.author.value.trim() || '匿名',
-      message, kind:Number(form.elements.kind.value), position:newPosition(coords)}
-    const saved = await STAR_STORE.add(star)
-    const index = stars.length
-    stars.push({...star,likes:0,editable:true})
-    coords.push(star.position)
-    compose.close()
+  const submit=form.querySelector('[type=submit]')
+  const status=$('#story-status')
+  function openForm(star) {
+    editing=star?.id||null
     form.reset()
-    createStar(stars[index],index)
-    layout()
-    shoot(index,true)
-    notice(saved ? '已留在這個瀏覽器的夜空裡。' : '這顆星會保留到關閉頁面。')
+    $('#write').textContent=editing?'編輯內容':'寫下我的故事'
+    form.elements.author.closest('label').hidden=!!editing
+    form.querySelector('fieldset').hidden=!!editing
+    form.elements.message.value=star?.message||''
+    submit.textContent=editing?'儲存變更':'送往公開夜空 ↗'
+    status.hidden=true
+    compose.showModal()
+    form.elements.message.focus()
+  }
+  $('#edit-star').onclick=()=>{
+    if (stars[active]?.editable) openForm(stars[active])
+  }
+  $('#add').onclick=()=>openForm()
+  $('#compose .close').onclick=()=>compose.close()
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const message=form.elements.message.value.trim()
+    if (!message || submit.disabled) return form.elements.message.focus()
+    const id=editing
+    submit.disabled=true
+    status.hidden=false
+    status.textContent='正在儲存…'
+    try {
+      if (id) {
+        await STAR_STORE.edit(id,message)
+        notice('已更新故事。')
+      } else {
+        waitingFor=await STAR_STORE.add({author:form.elements.author.value.trim()||'匿名',
+          message,kind:Number(form.elements.kind.value),position:newPosition(coords)})
+        // 寫入確認與即時快照可能以不同順序抵達。
+        const i=stars.findIndex(s=>s.id===waitingFor)
+        if (i>=0) {waitingFor=null; shoot(i,true)}
+        notice('你的星星已經亮起來了。')
+      }
+      if (compose.open && editing===id) compose.close()
+    } catch (error) {
+      status.textContent=failure(error)
+    } finally {submit.disabled=false}
   }
   stars.forEach(createStar)
   layout()
+  STAR_STORE.subscribe(sync)
   sky.onpointermove = e => {
     const rect = sky.getBoundingClientRect()
     mouse.x = e.clientX-rect.left
