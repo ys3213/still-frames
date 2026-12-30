@@ -47,6 +47,11 @@ header nav a:hover,footer a:hover,#audio:hover,#audio[aria-pressed=true] {color:
 #audio[aria-pressed=true] .on {display:block}
 footer {background:#070b14;color:#e7dfcf;border-top:1px solid #ffffff1a;padding:44px var(--gutter);font-size:13px}
 footer>a:first-child {font:600 24px var(--english)}
+.site-footer {background:#070b14;padding-bottom:36px}
+.site-footer footer {padding-bottom:24px}
+.rights {max-width:72em;margin:0 var(--gutter);color:#9298a4;font-size:12px;line-height:1.9;text-wrap:pretty}
+.rights a {white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+.rights a:hover {color:#e7dfcf}
 
 /* 封面。拳頭留在短序右邊，讓視線順著肩線落在手上。 */
 #hero {position:relative;isolation:isolate;display:flex;align-items:center;min-height:max(700px,100svh);
